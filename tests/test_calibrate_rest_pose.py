@@ -8,7 +8,11 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 sys.path.insert(0, ROOT)
 
 import epicfight_biped_calibrator
-from epicfight_biped_calibrator.calibrator import bundled_reference_path
+from epicfight_biped_calibrator.calibrator import (
+    bundled_reference_path,
+    local_rest_matrix,
+    needs_constraint_safe_bake,
+)
 
 
 epicfight_biped_calibrator.register()
@@ -30,7 +34,11 @@ print("BEFORE_TOOL_R", before.translation_mm, before.rotation_deg, before.max_de
 assert before.translation_mm > 20.0
 assert before.rotation_deg > 2.0
 
-assert bpy.ops.epicfight_biped.calibrate("EXEC_DEFAULT") == {"FINISHED"}
+source_tool_rest = local_rest_matrix(armature.data.bones["Tool_R"]).copy()
+assert needs_constraint_safe_bake(armature)
+assert bpy.ops.epicfight_biped.calibrate("EXEC_DEFAULT") == {"CANCELLED"}
+assert local_rest_matrix(armature.data.bones["Tool_R"]) == source_tool_rest
+assert bpy.ops.epicfight_biped.create_export_copy("EXEC_DEFAULT") == {"FINISHED"}
 assert bpy.ops.epicfight_biped.audit() == {"FINISHED"}
 mismatches = [item.bone_name for item in settings.audit_items if item.status != "OK"]
 after = next(item for item in settings.audit_items if item.bone_name == "Tool_R")

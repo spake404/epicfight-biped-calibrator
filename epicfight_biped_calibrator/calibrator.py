@@ -22,7 +22,7 @@ from .translations import TRANSLATIONS
 bl_info = {
     "name": "Epic Fight BIPED Calibrator",
     "author": "spake404",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Epic Fight",
     "description": "Audit and calibrate armatures against Epic Fight BIPED rest matrices",
@@ -253,7 +253,8 @@ def edit_rest_pose(context, obj, reference, target_absolute, scope):
     old_matrices = {bone.name: bone.matrix_local.copy() for bone in obj.data.bones}
 
     bpy.ops.object.mode_set(mode="OBJECT") if obj.mode != "OBJECT" else None
-    bpy.ops.object.select_all(action="DESELECT")
+    for item in context.view_layer.objects:
+        item.select_set(False)
     obj.select_set(True)
     context.view_layer.objects.active = obj
     bpy.ops.object.mode_set(mode="EDIT")
@@ -281,7 +282,8 @@ def edit_rest_pose(context, obj, reference, target_absolute, scope):
         control.matrix = target_absolute[driver_name] @ relative
 
     bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.ops.object.select_all(action="DESELECT")
+    for item in context.view_layer.objects:
+        item.select_set(False)
     for item in old_selected:
         if item.name in context.view_layer.objects:
             item.select_set(True)
@@ -467,60 +469,66 @@ def needs_constraint_safe_bake(obj):
     )
 
 
-def mute_deform_constraints(obj):
-    records = []
-    for pose_bone in obj.pose.bones:
-        if not pose_bone.bone.use_deform:
-            continue
-        for constraint in pose_bone.constraints:
-            records.append(
-                {
-                    "bone": pose_bone.name,
-                    "constraint": constraint.name,
-                    "type": constraint.type,
-                    "was_muted": bool(constraint.mute),
-                    "influence": float(constraint.influence),
-                }
-            )
-            constraint.mute = True
-    obj["epicfight_constraint_safe_bake"] = True
-    obj["epicfight_constraint_state_json"] = json.dumps(records, ensure_ascii=False)
-    return records
+def strip_to_runtime_bones(context, obj):
+    old_active = context.view_layer.objects.active
+    old_selected = list(context.selected_objects)
+    if obj.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for item in context.view_layer.objects:
+        item.select_set(False)
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    for bone in list(obj.data.edit_bones):
+        if bone.name not in RUNTIME_BONES:
+            obj.data.edit_bones.remove(bone)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for item in context.view_layer.objects:
+        item.select_set(False)
+    for item in old_selected:
+        if item.name in context.view_layer.objects:
+            item.select_set(True)
+    context.view_layer.objects.active = old_active
 
 
-def bake_deform_actions(scene, obj, actions, samples, old_rest_matrices):
-    results = {}
-    bone_names = tuple(bone.name for bone in obj.data.bones if bone.use_deform)
-    new_rest_matrices = {name: obj.data.bones[name].matrix_local.copy() for name in bone_names}
+def create_export_action(obj, source_action):
+    action = bpy.data.actions.new(f"{source_action.name}.epicfight_export")
+    slot = action.slots.new(id_type="OBJECT", name=obj.name)
+    set_action(obj, action, slot)
+    action.use_fake_user = True
+    action["epicfight_export_copy"] = True
+    action["epicfight_source_action"] = source_action.name_full
+    return action, slot
+
+
+def bake_runtime_export_actions(scene, obj, source_actions, samples, old_rest_matrices):
+    new_rest_matrices = {
+        name: obj.data.bones[name].matrix_local.copy() for name in RUNTIME_BONES
+    }
     ordered_bones = sorted(
-        (obj.pose.bones[name] for name in bone_names),
+        (obj.pose.bones[name] for name in RUNTIME_BONES),
         key=lambda pose_bone: len(pose_bone.parent_recursive),
     )
     original_frame = scene.frame_current
-    original_mode = obj.mode
-    for item in bpy.context.view_layer.objects:
-        item.select_set(False)
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    if obj.mode != "POSE":
-        bpy.ops.object.mode_set(mode="POSE")
+    results = {}
+    validation = {}
 
-    for action, slot in actions:
-        data = samples[action.name_full]
-        set_action(obj, action, slot)
-        removed = remove_transform_curves(action, slot, bone_names)
+    for source_action, _source_slot in source_actions:
+        action, slot = create_export_action(obj, source_action)
+        source_data = samples[source_action.name_full]
         previous_quaternions = {}
-        for frame in data["frames"]:
+        for frame in source_data["frames"]:
             scene.frame_set(frame)
-            bpy.context.view_layer.update()
-            targets = {
-                name: data["matrices"][frame][name]
-                @ old_rest_matrices[name].inverted_safe()
-                @ new_rest_matrices[name]
-                for name in bone_names
-            }
             for pose_bone in ordered_bones:
-                pose_bone.matrix = targets[pose_bone.name]
+                pose_bone.matrix_basis = Matrix.Identity(4)
+            bpy.context.view_layer.update()
+            for pose_bone in ordered_bones:
+                name = pose_bone.name
+                pose_bone.matrix = (
+                    source_data["matrices"][frame][name]
+                    @ old_rest_matrices[name].inverted_safe()
+                    @ new_rest_matrices[name]
+                )
                 bpy.context.view_layer.update()
             for pose_bone in ordered_bones:
                 if pose_bone.rotation_mode == "QUATERNION":
@@ -532,10 +540,7 @@ def bake_deform_actions(scene, obj, actions, samples, old_rest_matrices):
                     previous_quaternions[pose_bone.name] = quat.copy()
                 key_pose_bone(pose_bone, frame, pose_bone.name)
 
-        # Parent scale inheritance can leave a small translation residual after
-        # decomposing a target matrix into location/rotation/scale channels.
-        # Re-solve location top-down after the complete pose has been keyed.
-        for frame in data["frames"]:
+        for frame in source_data["frames"]:
             scene.frame_set(frame)
             bpy.context.view_layer.update()
             for _ in range(2):
@@ -545,7 +550,7 @@ def bake_deform_actions(scene, obj, actions, samples, old_rest_matrices):
                         pose_bone.matrix @ new_rest_matrices[name].inverted_safe()
                     )
                     expected_deform = (
-                        data["matrices"][frame][name]
+                        source_data["matrices"][frame][name]
                         @ old_rest_matrices[name].inverted_safe()
                     )
                     correction = expected_deform.translation - current_deform.translation
@@ -558,44 +563,18 @@ def bake_deform_actions(scene, obj, actions, samples, old_rest_matrices):
                         "location", frame=frame, group=pose_bone.name
                     )
                     bpy.context.view_layer.update()
-        action["epicfight_constraint_safe_bake"] = True
-        action["epicfight_baked_deform_bones"] = len(bone_names)
-        results[action.name_full] = {
-            "frames": len(data["frames"]),
-            "removed_transform_curves": removed,
-            "baked_deform_bones": len(bone_names),
-        }
 
-    scene.frame_set(original_frame)
-    if original_mode != "POSE":
-        bpy.ops.object.mode_set(mode=original_mode)
-    return results
-
-
-def validate_deformation_samples(scene, obj, actions, samples, old_rest_matrices):
-    result = {}
-    original_frame = scene.frame_current
-    new_rest_matrices = {
-        name: bone.matrix_local.copy() for name, bone in obj.data.bones.items() if bone.use_deform
-    }
-    for action, slot in actions:
-        set_action(obj, action, slot)
         max_translation_mm = 0.0
         max_rotation_deg = 0.0
         worst_translation = None
         worst_rotation = None
-        moving_bones = set()
-        output_moving_bones = set()
-        first_output = {}
-        frames = samples[action.name_full]["frames"]
-        first_frame = frames[0]
-        for frame in frames:
+        for frame in source_data["frames"]:
             scene.frame_set(frame)
             bpy.context.view_layer.update()
-            for name, new_rest in new_rest_matrices.items():
-                current = obj.pose.bones[name].matrix @ new_rest.inverted_safe()
+            for name in RUNTIME_BONES:
+                current = obj.pose.bones[name].matrix @ new_rest_matrices[name].inverted_safe()
                 expected = (
-                    samples[action.name_full]["matrices"][frame][name]
+                    source_data["matrices"][frame][name]
                     @ old_rest_matrices[name].inverted_safe()
                 )
                 translation_mm, rotation_deg, _ = matrix_difference(current, expected)
@@ -605,33 +584,60 @@ def validate_deformation_samples(scene, obj, actions, samples, old_rest_matrices
                 if rotation_deg > max_rotation_deg:
                     max_rotation_deg = rotation_deg
                     worst_rotation = [frame, name]
-                if frame != first_frame:
-                    first = (
-                        samples[action.name_full]["matrices"][first_frame][name]
-                        @ old_rest_matrices[name].inverted_safe()
-                    )
-                    motion_mm, motion_deg, _ = matrix_difference(expected, first)
-                    if motion_mm > 0.01 or motion_deg > 0.01:
-                        moving_bones.add(name)
-                    output_motion_mm, output_motion_deg, _ = matrix_difference(
-                        current, first_output[name]
-                    )
-                    if output_motion_mm > 0.01 or output_motion_deg > 0.01:
-                        output_moving_bones.add(name)
-                else:
-                    first_output[name] = current.copy()
-        result[action.name_full] = {
+        validation[source_action.name_full] = {
             "max_translation_mm": max_translation_mm,
             "max_rotation_deg": max_rotation_deg,
             "worst_translation": worst_translation,
             "worst_rotation": worst_rotation,
-            "moving_deform_bones": len(moving_bones),
-            "output_moving_deform_bones": len(output_moving_bones),
         }
-        if moving_bones and not output_moving_bones:
-            raise RuntimeError(f"Constraint-safe bake flattened action: {action.name_full}")
+        results[source_action.name_full] = {
+            "export_action": action.name_full,
+            "frames": len(source_data["frames"]),
+            "runtime_bones": len(RUNTIME_BONES),
+        }
+
     scene.frame_set(original_frame)
-    return result
+    return results, validation
+
+
+def create_calibrated_export_copy(
+    context, source_obj, reference, target_absolute, actions, samples, scope
+):
+    collection = bpy.data.collections.get("Epic Fight Export")
+    if collection is None:
+        collection = bpy.data.collections.new("Epic Fight Export")
+        context.scene.collection.children.link(collection)
+
+    export_obj = source_obj.copy()
+    export_obj.data = source_obj.data.copy()
+    export_obj.animation_data_clear()
+    export_obj.name = f"{source_obj.name}_EPICFIGHT_EXPORT"
+    export_obj.data.name = f"{source_obj.data.name}_EPICFIGHT_EXPORT"
+    collection.objects.link(export_obj)
+
+    for pose_bone in export_obj.pose.bones:
+        for constraint in pose_bone.constraints:
+            constraint.mute = True
+
+    corrected, old_matrices = edit_rest_pose(
+        context, export_obj, reference, target_absolute, scope
+    )
+    for pose_bone in export_obj.pose.bones:
+        for constraint in list(pose_bone.constraints):
+            pose_bone.constraints.remove(constraint)
+    strip_to_runtime_bones(context, export_obj)
+    runtime_old_matrices = {name: old_matrices[name] for name in RUNTIME_BONES}
+    results, validation = bake_runtime_export_actions(
+        context.scene,
+        export_obj,
+        actions,
+        samples,
+        runtime_old_matrices,
+    )
+    export_obj["epicfight_export_copy"] = True
+    export_obj["epicfight_source_armature"] = source_obj.name_full
+    export_obj["epicfight_runtime_bones"] = len(RUNTIME_BONES)
+    return export_obj, corrected, results, validation
 
 
 def validate_action_samples(scene, obj, actions, samples):
@@ -717,6 +723,7 @@ class EFBIPED_PG_Settings(PropertyGroup):
     last_report_path: StringProperty()
     last_backup_path: StringProperty()
     last_bake_mode: StringProperty()
+    last_export_copy_name: StringProperty()
 
 
 class EFBIPED_UL_Audit(UIList):
@@ -799,6 +806,127 @@ class EFBIPED_OT_Audit(Operator):
         return {"FINISHED"}
 
 
+class EFBIPED_OT_CreateExportCopy(Operator):
+    bl_idname = "epicfight_biped.create_export_copy"
+    bl_label = "Create Calibrated Export Copy"
+    bl_description = (
+        "Create a separate 20-bone Epic Fight armature and bake evaluated actions "
+        "without changing the authoring rig"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        obj = active_armature(context)
+        if obj is None:
+            self.report({"ERROR"}, tr("Select an Armature object"))
+            return {"CANCELLED"}
+        settings = context.scene.epicfight_biped
+        path = settings.reference_path or bundled_reference_path()
+        try:
+            reference, target_absolute, metadata = load_reference(path)
+        except Exception as exc:
+            self.report({"ERROR"}, tr("Reference load failed: {error}").format(error=exc))
+            return {"CANCELLED"}
+
+        missing = [name for name in RUNTIME_BONES if obj.data.bones.get(name) is None]
+        if missing:
+            self.report({"ERROR"}, tr("Missing runtime bones: {bones}").format(bones=", ".join(missing)))
+            return {"CANCELLED"}
+        for name in RUNTIME_BONES:
+            bone = obj.data.bones[name]
+            expected_parent = reference[name]["parent"]
+            actual_parent = bone.parent.name if bone.parent else None
+            if actual_parent != expected_parent:
+                self.report(
+                    {"ERROR"},
+                    tr("Parent mismatch on {bone}: expected {expected}, got {actual}").format(
+                        bone=name,
+                        expected=expected_parent,
+                        actual=actual_parent,
+                    ),
+                )
+                return {"CANCELLED"}
+
+        actions = compatible_actions(obj)
+        if not actions:
+            self.report({"ERROR"}, tr("No compatible actions found"))
+            return {"CANCELLED"}
+
+        original_action = obj.animation_data.action if obj.animation_data else None
+        original_slot = obj.animation_data.action_slot if obj.animation_data else None
+        original_frame = context.scene.frame_current
+        try:
+            samples = sample_actions(context.scene, obj, actions, settings.frame_step)
+            export_obj, corrected, bake_result, validation = create_calibrated_export_copy(
+                context,
+                obj,
+                reference,
+                target_absolute,
+                actions,
+                samples,
+                settings.scope,
+            )
+        except Exception as exc:
+            self.report({"ERROR"}, tr("Export copy failed: {error}").format(error=exc))
+            return {"CANCELLED"}
+
+        failed = {
+            name: result
+            for name, result in validation.items()
+            if result["max_translation_mm"] > 5.0
+            or result["max_rotation_deg"] > 0.01
+        }
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        report = {
+            "timestamp": timestamp,
+            "blend_file": bpy.data.filepath,
+            "reference_file": bpy.path.abspath(path),
+            "reference_metadata": metadata,
+            "source_armature": obj.name_full,
+            "export_armature": export_obj.name_full,
+            "scope": settings.scope,
+            "corrected_bones": corrected,
+            "actions": bake_result,
+            "animation_validation": validation,
+            "source_unchanged": True,
+        }
+        report_directory = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else bpy.app.tempdir
+        report_path = os.path.join(
+            report_directory, f"epicfight-export-copy-{timestamp}.json"
+        )
+        with open(report_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, ensure_ascii=False, indent=2)
+
+        if original_action is not None:
+            set_action(obj, original_action, original_slot)
+        elif obj.animation_data:
+            obj.animation_data.action = None
+        context.scene.frame_set(original_frame)
+        for item in context.view_layer.objects:
+            item.select_set(False)
+        export_obj.select_set(True)
+        context.view_layer.objects.active = export_obj
+        settings.last_report_path = report_path
+        settings.last_export_copy_name = export_obj.name_full
+        settings.last_bake_mode = "NON_DESTRUCTIVE_EXPORT_COPY"
+        if failed:
+            self.report(
+                {"ERROR"},
+                tr("Export copy validation failed for: {actions}").format(
+                    actions=", ".join(failed)
+                ),
+            )
+            return {"CANCELLED"}
+        self.report(
+            {"INFO"},
+            tr("Created {armature} with {actions} baked actions").format(
+                armature=export_obj.name_full,
+                actions=len(actions),
+            ),
+        )
+        return {"FINISHED"}
+
+
 class EFBIPED_OT_Calibrate(Operator):
     bl_idname = "epicfight_biped.calibrate"
     bl_label = "Calibrate to Epic Fight BIPED"
@@ -849,7 +977,15 @@ class EFBIPED_OT_Calibrate(Operator):
                 return {"CANCELLED"}
 
         actions = compatible_actions(obj) if settings.preserve_actions else []
-        constraint_safe = bool(actions) and needs_constraint_safe_bake(obj)
+        has_authoring_constraints = needs_constraint_safe_bake(obj)
+        if has_authoring_constraints:
+            self.report(
+                {"WARNING"},
+                tr(
+                    "Authoring constraints detected; use Create Calibrated Export Copy"
+                ),
+            )
+            return {"CANCELLED"}
         original_action = obj.animation_data.action if obj.animation_data else None
         original_slot = obj.animation_data.action_slot if obj.animation_data else None
         original_frame = context.scene.frame_current
@@ -859,26 +995,15 @@ class EFBIPED_OT_Calibrate(Operator):
                 backup_path = create_backup(obj)
             samples = sample_actions(context.scene, obj, actions, settings.frame_step) if actions else {}
             corrected, old_matrices = edit_rest_pose(context, obj, reference, target_absolute, settings.scope)
-            if constraint_safe:
-                muted_constraints = mute_deform_constraints(obj)
-                constraint_recalibration = []
-                bake_result = bake_deform_actions(
-                    context.scene, obj, actions, samples, old_matrices
-                )
-                animation_validation = validate_deformation_samples(
-                    context.scene, obj, actions, samples, old_matrices
-                )
-                bake_mode = "CONSTRAINT_SAFE"
-            else:
-                muted_constraints = []
-                constraint_recalibration = recalibrate_constraints(
-                    obj, old_matrices, reference, corrected
-                )
-                bake_result = bake_actions(context.scene, obj, actions, samples) if actions else {}
-                animation_validation = (
-                    validate_action_samples(context.scene, obj, actions, samples) if actions else {}
-                )
-                bake_mode = "STANDARD"
+            muted_constraints = []
+            constraint_recalibration = recalibrate_constraints(
+                obj, old_matrices, reference, corrected
+            )
+            bake_result = bake_actions(context.scene, obj, actions, samples) if actions else {}
+            animation_validation = (
+                validate_action_samples(context.scene, obj, actions, samples) if actions else {}
+            )
+            bake_mode = "STANDARD"
         except Exception as exc:
             self.report({"ERROR"}, tr("Calibration failed: {error}").format(error=exc))
             return {"CANCELLED"}
@@ -932,13 +1057,6 @@ class EFBIPED_OT_Calibrate(Operator):
             obj.animation_data.action = None
         context.scene.frame_set(original_frame)
         self.report({"INFO"}, operation_summary)
-        if constraint_safe:
-            self.report(
-                {"WARNING"},
-                tr("Constraint-safe bake muted {constraints} deform-bone constraints").format(
-                    constraints=len(muted_constraints)
-                ),
-            )
         return {"FINISHED"}
 
 
@@ -987,12 +1105,20 @@ class EFBIPED_PT_Main(Panel):
         button.scale_y = 1.4
         button.operator("epicfight_biped.calibrate", icon="CHECKMARK")
 
+        export_box = layout.box()
+        export_box.label(text="Non-Destructive Export", icon="EXPORT")
+        export_button = export_box.row()
+        export_button.scale_y = 1.4
+        export_button.operator(
+            "epicfight_biped.create_export_copy", icon="DUPLICATE"
+        )
+
         if settings.last_backup_path:
             layout.label(text="Backup created", icon="FILE_BACKUP")
         if settings.last_report_path:
             layout.label(text="Validation report created", icon="TEXT")
-        if settings.last_bake_mode == "CONSTRAINT_SAFE":
-            layout.label(text="Constraint-safe export bake", icon="CONSTRAINT_BONE")
+        if settings.last_export_copy_name:
+            layout.label(text=settings.last_export_copy_name, icon="ARMATURE_DATA")
 
 
 CLASSES = (
@@ -1001,6 +1127,7 @@ CLASSES = (
     EFBIPED_UL_Audit,
     EFBIPED_OT_ResetReference,
     EFBIPED_OT_Audit,
+    EFBIPED_OT_CreateExportCopy,
     EFBIPED_OT_Calibrate,
     EFBIPED_PT_Main,
 )

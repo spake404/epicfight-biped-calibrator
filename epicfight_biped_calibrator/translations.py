@@ -36,5 +36,13 @@ TRANSLATIONS = {
         ("*", "Corrected {bones} bones and rebaked {actions} actions"): "已校正 {bones} 根骨骼并重新烘焙 {actions} 个动作",
         ("*", "Constraint-safe bake muted {constraints} deform-bone constraints"): "约束安全烘焙已静音 {constraints} 个蒙皮骨约束",
         ("*", "Constraint-safe export bake"): "约束安全导出烘焙",
+        ("*", "Create Calibrated Export Copy"): "创建校准导出副本",
+        ("*", "Create a separate 20-bone Epic Fight armature and bake evaluated actions without changing the authoring rig"): "创建独立的 20 骨 Epic Fight 骨架并烘焙最终动作，不修改制作骨架",
+        ("*", "Non-Destructive Export"): "非破坏性导出",
+        ("*", "No compatible actions found"): "没有找到兼容动作",
+        ("*", "Export copy failed: {error}"): "创建导出副本失败：{error}",
+        ("*", "Export copy validation failed for: {actions}"): "以下导出动作验证失败：{actions}",
+        ("*", "Created {armature} with {actions} baked actions"): "已创建 {armature}，包含 {actions} 个烘焙动作",
+        ("*", "Authoring constraints detected; use Create Calibrated Export Copy"): "检测到制作约束，请使用“创建校准导出副本”",
     },
 }

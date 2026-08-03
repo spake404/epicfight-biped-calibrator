@@ -9,7 +9,11 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 sys.path.insert(0, ROOT)
 
 import epicfight_biped_calibrator
-from epicfight_biped_calibrator.calibrator import bundled_reference_path, compatible_actions
+from epicfight_biped_calibrator.calibrator import (
+    bundled_reference_path,
+    compatible_actions,
+    needs_constraint_safe_bake,
+)
 
 
 epicfight_biped_calibrator.register()
@@ -29,13 +33,17 @@ settings.scope = "ALL"
 action_names = [action.name for action, _ in compatible_actions(armature)]
 print("COMPATIBLE_ACTIONS", action_names)
 assert action_names
-assert bpy.ops.epicfight_biped.calibrate("EXEC_DEFAULT") == {"FINISHED"}
+if needs_constraint_safe_bake(armature):
+    assert bpy.ops.epicfight_biped.calibrate("EXEC_DEFAULT") == {"CANCELLED"}
+    assert bpy.ops.epicfight_biped.create_export_copy("EXEC_DEFAULT") == {"FINISHED"}
+else:
+    assert bpy.ops.epicfight_biped.calibrate("EXEC_DEFAULT") == {"FINISHED"}
 
 with open(settings.last_report_path, "r", encoding="utf-8") as handle:
     report = json.load(handle)
 
 print("ANIMATION_VALIDATION", json.dumps(report["animation_validation"], ensure_ascii=False))
-translation_limit = 5.0 if report.get("bake_mode") == "CONSTRAINT_SAFE" else 0.25
+translation_limit = 5.0 if report.get("source_unchanged") else 0.25
 for action_name, validation in report["animation_validation"].items():
     assert validation["max_translation_mm"] < translation_limit, (action_name, validation)
     assert validation["max_rotation_deg"] < 0.01, (action_name, validation)
