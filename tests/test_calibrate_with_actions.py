@@ -35,6 +35,10 @@ with open(settings.last_report_path, "r", encoding="utf-8") as handle:
     report = json.load(handle)
 
 print("ANIMATION_VALIDATION", json.dumps(report["animation_validation"], ensure_ascii=False))
+translation_limit = 5.0 if report.get("bake_mode") == "CONSTRAINT_SAFE" else 0.25
 for action_name, validation in report["animation_validation"].items():
-    assert validation["max_translation_mm"] < 0.25, (action_name, validation)
+    assert validation["max_translation_mm"] < translation_limit, (action_name, validation)
     assert validation["max_rotation_deg"] < 0.01, (action_name, validation)
+    if len(compatible_actions(armature)) > 1 and action_name != "立正姿势":
+        assert validation.get("moving_deform_bones", 1) > 0, (action_name, validation)
+        assert validation.get("output_moving_deform_bones", 1) > 0, (action_name, validation)

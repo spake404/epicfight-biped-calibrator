@@ -22,7 +22,7 @@ from .translations import TRANSLATIONS
 bl_info = {
     "name": "Epic Fight BIPED Calibrator",
     "author": "spake404",
-    "version": (1, 2, 1),
+    "version": (1, 3, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Epic Fight",
     "description": "Audit and calibrate armatures against Epic Fight BIPED rest matrices",
@@ -455,6 +455,185 @@ def bake_actions(scene, obj, actions, samples):
     return results
 
 
+def needs_constraint_safe_bake(obj):
+    unsafe_types = {"CHILD_OF", "COPY_TRANSFORMS"}
+    return any(
+        constraint.type in unsafe_types
+        and not constraint.mute
+        and constraint.influence > 0.0
+        for pose_bone in obj.pose.bones
+        if pose_bone.bone.use_deform
+        for constraint in pose_bone.constraints
+    )
+
+
+def mute_deform_constraints(obj):
+    records = []
+    for pose_bone in obj.pose.bones:
+        if not pose_bone.bone.use_deform:
+            continue
+        for constraint in pose_bone.constraints:
+            records.append(
+                {
+                    "bone": pose_bone.name,
+                    "constraint": constraint.name,
+                    "type": constraint.type,
+                    "was_muted": bool(constraint.mute),
+                    "influence": float(constraint.influence),
+                }
+            )
+            constraint.mute = True
+    obj["epicfight_constraint_safe_bake"] = True
+    obj["epicfight_constraint_state_json"] = json.dumps(records, ensure_ascii=False)
+    return records
+
+
+def bake_deform_actions(scene, obj, actions, samples, old_rest_matrices):
+    results = {}
+    bone_names = tuple(bone.name for bone in obj.data.bones if bone.use_deform)
+    new_rest_matrices = {name: obj.data.bones[name].matrix_local.copy() for name in bone_names}
+    ordered_bones = sorted(
+        (obj.pose.bones[name] for name in bone_names),
+        key=lambda pose_bone: len(pose_bone.parent_recursive),
+    )
+    original_frame = scene.frame_current
+    original_mode = obj.mode
+    for item in bpy.context.view_layer.objects:
+        item.select_set(False)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    if obj.mode != "POSE":
+        bpy.ops.object.mode_set(mode="POSE")
+
+    for action, slot in actions:
+        data = samples[action.name_full]
+        set_action(obj, action, slot)
+        removed = remove_transform_curves(action, slot, bone_names)
+        previous_quaternions = {}
+        for frame in data["frames"]:
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            targets = {
+                name: data["matrices"][frame][name]
+                @ old_rest_matrices[name].inverted_safe()
+                @ new_rest_matrices[name]
+                for name in bone_names
+            }
+            for pose_bone in ordered_bones:
+                pose_bone.matrix = targets[pose_bone.name]
+                bpy.context.view_layer.update()
+            for pose_bone in ordered_bones:
+                if pose_bone.rotation_mode == "QUATERNION":
+                    quat = pose_bone.rotation_quaternion.copy()
+                    previous = previous_quaternions.get(pose_bone.name)
+                    if previous is not None and quat.dot(previous) < 0.0:
+                        quat.negate()
+                        pose_bone.rotation_quaternion = quat
+                    previous_quaternions[pose_bone.name] = quat.copy()
+                key_pose_bone(pose_bone, frame, pose_bone.name)
+
+        # Parent scale inheritance can leave a small translation residual after
+        # decomposing a target matrix into location/rotation/scale channels.
+        # Re-solve location top-down after the complete pose has been keyed.
+        for frame in data["frames"]:
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            for _ in range(2):
+                for pose_bone in ordered_bones:
+                    name = pose_bone.name
+                    current_deform = (
+                        pose_bone.matrix @ new_rest_matrices[name].inverted_safe()
+                    )
+                    expected_deform = (
+                        data["matrices"][frame][name]
+                        @ old_rest_matrices[name].inverted_safe()
+                    )
+                    correction = expected_deform.translation - current_deform.translation
+                    if correction.length <= 1e-9:
+                        continue
+                    adjusted = pose_bone.matrix.copy()
+                    adjusted.translation += correction
+                    pose_bone.matrix = adjusted
+                    pose_bone.keyframe_insert(
+                        "location", frame=frame, group=pose_bone.name
+                    )
+                    bpy.context.view_layer.update()
+        action["epicfight_constraint_safe_bake"] = True
+        action["epicfight_baked_deform_bones"] = len(bone_names)
+        results[action.name_full] = {
+            "frames": len(data["frames"]),
+            "removed_transform_curves": removed,
+            "baked_deform_bones": len(bone_names),
+        }
+
+    scene.frame_set(original_frame)
+    if original_mode != "POSE":
+        bpy.ops.object.mode_set(mode=original_mode)
+    return results
+
+
+def validate_deformation_samples(scene, obj, actions, samples, old_rest_matrices):
+    result = {}
+    original_frame = scene.frame_current
+    new_rest_matrices = {
+        name: bone.matrix_local.copy() for name, bone in obj.data.bones.items() if bone.use_deform
+    }
+    for action, slot in actions:
+        set_action(obj, action, slot)
+        max_translation_mm = 0.0
+        max_rotation_deg = 0.0
+        worst_translation = None
+        worst_rotation = None
+        moving_bones = set()
+        output_moving_bones = set()
+        first_output = {}
+        frames = samples[action.name_full]["frames"]
+        first_frame = frames[0]
+        for frame in frames:
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            for name, new_rest in new_rest_matrices.items():
+                current = obj.pose.bones[name].matrix @ new_rest.inverted_safe()
+                expected = (
+                    samples[action.name_full]["matrices"][frame][name]
+                    @ old_rest_matrices[name].inverted_safe()
+                )
+                translation_mm, rotation_deg, _ = matrix_difference(current, expected)
+                if translation_mm > max_translation_mm:
+                    max_translation_mm = translation_mm
+                    worst_translation = [frame, name]
+                if rotation_deg > max_rotation_deg:
+                    max_rotation_deg = rotation_deg
+                    worst_rotation = [frame, name]
+                if frame != first_frame:
+                    first = (
+                        samples[action.name_full]["matrices"][first_frame][name]
+                        @ old_rest_matrices[name].inverted_safe()
+                    )
+                    motion_mm, motion_deg, _ = matrix_difference(expected, first)
+                    if motion_mm > 0.01 or motion_deg > 0.01:
+                        moving_bones.add(name)
+                    output_motion_mm, output_motion_deg, _ = matrix_difference(
+                        current, first_output[name]
+                    )
+                    if output_motion_mm > 0.01 or output_motion_deg > 0.01:
+                        output_moving_bones.add(name)
+                else:
+                    first_output[name] = current.copy()
+        result[action.name_full] = {
+            "max_translation_mm": max_translation_mm,
+            "max_rotation_deg": max_rotation_deg,
+            "worst_translation": worst_translation,
+            "worst_rotation": worst_rotation,
+            "moving_deform_bones": len(moving_bones),
+            "output_moving_deform_bones": len(output_moving_bones),
+        }
+        if moving_bones and not output_moving_bones:
+            raise RuntimeError(f"Constraint-safe bake flattened action: {action.name_full}")
+    scene.frame_set(original_frame)
+    return result
+
+
 def validate_action_samples(scene, obj, actions, samples):
     result = {}
     original_frame = scene.frame_current
@@ -537,6 +716,7 @@ class EFBIPED_PG_Settings(PropertyGroup):
     summary: StringProperty()
     last_report_path: StringProperty()
     last_backup_path: StringProperty()
+    last_bake_mode: StringProperty()
 
 
 class EFBIPED_UL_Audit(UIList):
@@ -669,6 +849,7 @@ class EFBIPED_OT_Calibrate(Operator):
                 return {"CANCELLED"}
 
         actions = compatible_actions(obj) if settings.preserve_actions else []
+        constraint_safe = bool(actions) and needs_constraint_safe_bake(obj)
         original_action = obj.animation_data.action if obj.animation_data else None
         original_slot = obj.animation_data.action_slot if obj.animation_data else None
         original_frame = context.scene.frame_current
@@ -678,9 +859,26 @@ class EFBIPED_OT_Calibrate(Operator):
                 backup_path = create_backup(obj)
             samples = sample_actions(context.scene, obj, actions, settings.frame_step) if actions else {}
             corrected, old_matrices = edit_rest_pose(context, obj, reference, target_absolute, settings.scope)
-            constraint_recalibration = recalibrate_constraints(obj, old_matrices, reference, corrected)
-            bake_result = bake_actions(context.scene, obj, actions, samples) if actions else {}
-            animation_validation = validate_action_samples(context.scene, obj, actions, samples) if actions else {}
+            if constraint_safe:
+                muted_constraints = mute_deform_constraints(obj)
+                constraint_recalibration = []
+                bake_result = bake_deform_actions(
+                    context.scene, obj, actions, samples, old_matrices
+                )
+                animation_validation = validate_deformation_samples(
+                    context.scene, obj, actions, samples, old_matrices
+                )
+                bake_mode = "CONSTRAINT_SAFE"
+            else:
+                muted_constraints = []
+                constraint_recalibration = recalibrate_constraints(
+                    obj, old_matrices, reference, corrected
+                )
+                bake_result = bake_actions(context.scene, obj, actions, samples) if actions else {}
+                animation_validation = (
+                    validate_action_samples(context.scene, obj, actions, samples) if actions else {}
+                )
+                bake_mode = "STANDARD"
         except Exception as exc:
             self.report({"ERROR"}, tr("Calibration failed: {error}").format(error=exc))
             return {"CANCELLED"}
@@ -710,6 +908,8 @@ class EFBIPED_OT_Calibrate(Operator):
             "scope": settings.scope,
             "corrected_bones": corrected,
             "constraint_recalibration": constraint_recalibration,
+            "bake_mode": bake_mode,
+            "muted_constraints": muted_constraints,
             "actions": bake_result,
             "rest_validation": audit,
             "animation_validation": animation_validation,
@@ -720,6 +920,7 @@ class EFBIPED_OT_Calibrate(Operator):
             json.dump(report, handle, ensure_ascii=False, indent=2)
         settings.last_backup_path = backup_path
         settings.last_report_path = report_path
+        settings.last_bake_mode = bake_mode
         operation_summary = tr("Corrected {bones} bones and rebaked {actions} actions").format(
             bones=len(corrected),
             actions=len(actions),
@@ -731,6 +932,13 @@ class EFBIPED_OT_Calibrate(Operator):
             obj.animation_data.action = None
         context.scene.frame_set(original_frame)
         self.report({"INFO"}, operation_summary)
+        if constraint_safe:
+            self.report(
+                {"WARNING"},
+                tr("Constraint-safe bake muted {constraints} deform-bone constraints").format(
+                    constraints=len(muted_constraints)
+                ),
+            )
         return {"FINISHED"}
 
 
@@ -783,6 +991,8 @@ class EFBIPED_PT_Main(Panel):
             layout.label(text="Backup created", icon="FILE_BACKUP")
         if settings.last_report_path:
             layout.label(text="Validation report created", icon="TEXT")
+        if settings.last_bake_mode == "CONSTRAINT_SAFE":
+            layout.label(text="Constraint-safe export bake", icon="CONSTRAINT_BONE")
 
 
 CLASSES = (

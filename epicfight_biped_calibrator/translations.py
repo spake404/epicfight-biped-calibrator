@@ -34,5 +34,7 @@ TRANSLATIONS = {
         ("*", "Calibration failed: {error}"): "校正失败：{error}",
         ("*", "Epic Fight {version}: {ok} OK, {mismatched} mismatched, {missing} missing"): "Epic Fight {version}：{ok} 项正常，{mismatched} 项不匹配，{missing} 项缺失",
         ("*", "Corrected {bones} bones and rebaked {actions} actions"): "已校正 {bones} 根骨骼并重新烘焙 {actions} 个动作",
+        ("*", "Constraint-safe bake muted {constraints} deform-bone constraints"): "约束安全烘焙已静音 {constraints} 个蒙皮骨约束",
+        ("*", "Constraint-safe export bake"): "约束安全导出烘焙",
     },
 }
