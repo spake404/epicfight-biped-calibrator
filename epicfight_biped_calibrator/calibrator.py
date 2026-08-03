@@ -22,7 +22,7 @@ from .translations import TRANSLATIONS
 bl_info = {
     "name": "Epic Fight BIPED Calibrator",
     "author": "spake404",
-    "version": (1, 2, 0),
+    "version": (1, 2, 1),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Epic Fight",
     "description": "Audit and calibrate armatures against Epic Fight BIPED rest matrices",
@@ -632,7 +632,7 @@ class EFBIPED_OT_Calibrate(Operator):
             title="Calibrate Epic Fight BIPED",
             message="This changes Edit Mode rest matrices and may rebake every compatible action.",
             confirm_text="Create Backup and Calibrate",
-            icon="WARNING_LARGE",
+            icon="WARNING",
         )
 
     def execute(self, context):

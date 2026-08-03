@@ -20,6 +20,12 @@ from epicfight_biped_calibrator.calibrator import (
 assert bpy.app.version >= (4, 4, 0), bpy.app.version
 epicfight_biped_calibrator.register()
 
+confirm_icon_items = bpy.types.WindowManager.bl_rna.functions[
+    "invoke_confirm"
+].parameters["icon"].enum_items.keys()
+assert "WARNING" in confirm_icon_items
+assert "WARNING_LARGE" not in confirm_icon_items
+
 armature_data = bpy.data.armatures.new("CompatibilityRig")
 armature = bpy.data.objects.new("CompatibilityRig", armature_data)
 bpy.context.collection.objects.link(armature)

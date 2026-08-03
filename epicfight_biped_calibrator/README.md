@@ -42,7 +42,7 @@ Epic Fight 在游戏中使用自己的 BIPED 逆绑定矩阵。如果 Blender �
 
 1. 在 Blender 4.4 或更高版本打开 `编辑 -> 偏好设置 -> 扩展`。
 2. 点击右上角菜单，选择 `从磁盘安装`。
-3. 选择 `epicfight_biped_calibrator-1.2.0.zip` 并启用插件。
+3. 选择 `epicfight_biped_calibrator-1.2.1.zip` 并启用插件。
 4. 在 3D 视图按 `N`，打开 `Epic Fight` 页签。
 
 ### 使用
@@ -101,7 +101,7 @@ The bundled reference targets Minecraft 1.20.1 and Epic Fight 20.14.16.
 
 1. Open `Edit -> Preferences -> Extensions` in Blender 4.4 or newer.
 2. Choose `Install from Disk` from the top-right menu.
-3. Select `epicfight_biped_calibrator-1.2.0.zip` and enable it.
+3. Select `epicfight_biped_calibrator-1.2.1.zip` and enable it.
 4. Press `N` in the 3D View and open the `Epic Fight` tab.
 
 ### Workflow
