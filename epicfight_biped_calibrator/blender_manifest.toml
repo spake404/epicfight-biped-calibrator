@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "epicfight_biped_calibrator"
-version = "1.1.0"
+version = "1.2.0"
 name = "Epic Fight BIPED Calibrator"
 tagline = "Calibrate Blender rigs to Epic Fight BIPED rest matrices"
 maintainer = "spake404"
@@ -9,7 +9,7 @@ type = "add-on"
 website = "https://github.com/spake404/epicfight-biped-calibrator"
 
 tags = ["Animation", "Rigging", "Game Engine"]
-blender_version_min = "5.1.0"
+blender_version_min = "4.4.0"
 license = ["SPDX:MIT"]
 
 [permissions]

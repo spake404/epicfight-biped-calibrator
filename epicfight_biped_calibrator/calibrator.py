@@ -22,8 +22,8 @@ from .translations import TRANSLATIONS
 bl_info = {
     "name": "Epic Fight BIPED Calibrator",
     "author": "spake404",
-    "version": (1, 1, 0),
-    "blender": (5, 1, 0),
+    "version": (1, 2, 0),
+    "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Epic Fight",
     "description": "Audit and calibrate armatures against Epic Fight BIPED rest matrices",
     "category": "Rigging",

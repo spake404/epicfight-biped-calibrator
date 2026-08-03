@@ -4,7 +4,7 @@
 
 ## 中文
 
-这是一个适用于 Blender 5.1 的 Epic Fight 骨架校准插件。它将 Blender
+这是一个适用于 Blender 4.4、4.5 LTS 和 5.1 的 Epic Fight 骨架校准插件。它将 Blender
 Armature 的编辑模式静置矩阵与 Epic Fight 运行时内置的
 `Armatures.BIPED` 标准进行比较，并在需要时完成校正和动作回烘。
 
@@ -24,7 +24,7 @@ Armature 的编辑模式静置矩阵与 Epic Fight 运行时内置的
 - 检查骨骼缺失和父子层级不一致。
 - 可校正全部 20 根骨骼，或只校正双手与 `Tool_R/Tool_L`。
 - 校正前自动创建独立 `.blend` 备份。
-- 识别 Blender 5.1 分层 Action 和多 Action Slot，只处理目标 Armature 的 Slot。
+- 识别 Blender 4.4+ 分层 Action 和多 Action Slot，只处理目标 Armature 的 Slot。
 - 在修改静置矩阵前采样动作，修改后逐帧回烘可见姿态。
 - 保留八根 `.KINEMATICS` 作者控制骨。
 - 自动重标定史蒂夫骨架的腿、手、膝和肘约束范围。
@@ -40,9 +40,9 @@ Epic Fight 在游戏中使用自己的 BIPED 逆绑定矩阵。如果 Blender �
 
 ### 安装
 
-1. 在 Blender 5.1 打开 `编辑 -> 偏好设置 -> 扩展`。
+1. 在 Blender 4.4 或更高版本打开 `编辑 -> 偏好设置 -> 扩展`。
 2. 点击右上角菜单，选择 `从磁盘安装`。
-3. 选择 `epicfight_biped_calibrator-1.1.0.zip` 并启用插件。
+3. 选择 `epicfight_biped_calibrator-1.2.0.zip` 并启用插件。
 4. 在 3D 视图按 `N`，打开 `Epic Fight` 页签。
 
 ### 使用
@@ -62,6 +62,7 @@ Epic Fight 在游戏中使用自己的 BIPED 逆绑定矩阵。如果 Blender �
 - 插件不会新增、删除或重命名 Epic Fight 运行时骨骼。
 - 游戏导出时仍应只导出 20 根运行时骨骼，不要导出 `.KINEMATICS` 控制骨。
 - 自定义参考 JSON 必须使用 Epic Fight `armature.hierarchy` 格式，或插件的精简 `bones` 格式。
+- Blender 4.4、4.5 和 5.1 使用同一个 ZIP，不需要下载不同版本。
 
 ### 验证结果
 
@@ -74,7 +75,7 @@ Epic Fight 在游戏中使用自己的 BIPED 逆绑定矩阵。如果 Blender �
 
 ## English
 
-Epic Fight BIPED Calibrator is a Blender 5.1 extension that audits Edit Mode
+Epic Fight BIPED Calibrator is a Blender 4.4, 4.5 LTS, and 5.1 extension that audits Edit Mode
 rest matrices against Epic Fight's runtime `Armatures.BIPED` skeleton. It can
 correct the rig, preserve authoring controls, and rebake compatible actions.
 
@@ -89,7 +90,7 @@ The bundled reference targets Minecraft 1.20.1 and Epic Fight 20.14.16.
 - Report translation, rotation, hierarchy, and matrix-element differences.
 - Correct all runtime bones or only both hands and tool bones.
 - Create an independent `.blend` backup before correction.
-- Handle Blender 5.1 layered Actions and multiple Action Slots.
+- Handle Blender 4.4+ layered Actions and multiple Action Slots.
 - Sample evaluated motion before changing the rest pose and rebake it afterward.
 - Preserve the eight `.KINEMATICS` authoring controls.
 - Recalibrate the Steve leg, hand, knee, and elbow constraints.
@@ -98,9 +99,9 @@ The bundled reference targets Minecraft 1.20.1 and Epic Fight 20.14.16.
 
 ### Install
 
-1. Open `Edit -> Preferences -> Extensions` in Blender 5.1.
+1. Open `Edit -> Preferences -> Extensions` in Blender 4.4 or newer.
 2. Choose `Install from Disk` from the top-right menu.
-3. Select `epicfight_biped_calibrator-1.1.0.zip` and enable it.
+3. Select `epicfight_biped_calibrator-1.2.0.zip` and enable it.
 4. Press `N` in the 3D View and open the `Epic Fight` tab.
 
 ### Workflow
@@ -117,6 +118,13 @@ exporting.
   weapon or sheath slots untouched.
 - `.KINEMATICS` bones are Blender authoring controls and should not be exported
   as Epic Fight runtime tracks.
+- Blender 4.4, 4.5, and 5.1 use the same ZIP package.
+
+### Compatibility
+
+The shared package is tested with Blender 4.4.3, Blender 4.5.10 LTS, and
+Blender 5.1.2. Blender versions older than 4.4 are not supported because the
+extension relies on layered Actions and Action Slots.
 
 ## Development
 
